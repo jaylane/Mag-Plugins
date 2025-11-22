@@ -1,14 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
-
 using Mag.Shared;
 using Mag.Shared.Constants;
-
 using Decal.Adapter;
 using Decal.Adapter.Wrappers;
 using Decal.Filters;
-
 using DoubleValueKey = Decal.Adapter.Wrappers.DoubleValueKey;
+using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace MagTools.ItemInfo
 {
@@ -351,7 +350,93 @@ namespace MagTools.ItemInfo
 			if (wo.ObjectClass == ObjectClass.Misc && wo.Name.Contains("Keyring"))
 				sb.Append(", Keys: " + wo.Values(LongValueKey.KeysHeld) + ", Uses: " + wo.Values(LongValueKey.UsesRemaining));
 
-			return sb.ToString();
+			// --- Custom compact display formatting ---
+			string result = sb.ToString();
+
+			// --- Abbreviations ---
+			result = result.Replace("Legendary ", "Legs. ")
+				   .Replace("Epic ", "Epic. ")
+				   .Replace("Major ", "Maj. ")
+				   .Replace("Minor ", "Min. ")
+				   .Replace("Attunement", "Attun.")
+				   .Replace("Impregnability", "Impreg.")
+				   .Replace("Invulnerability", "Invuln.")
+				   .Replace("Coordination", "Coord.")
+				   .Replace("Endurance", "Endur.")
+				   .Replace("Quickness", "Quick.")
+				   .Replace("Strength", "Str.")
+				   .Replace("Focus", "Foc.")
+				   .Replace("Willpower", "Will.")
+				   .Replace("Magic Resistance", "MagRes.")
+				   .Replace("Monster", "Mon.")
+				   .Replace("Bludgeoning", "Bludge")
+				   .Replace("Slashing", "Slash")
+				   .Replace("Piercing", "Pierce");
+
+			// --- Split into parts for structured editing ---
+			var parts = result.Split(',').Select(p => p.Trim()).ToList();
+
+			// --- Remove all Minor or Major mods entirely ---
+			parts.RemoveAll(p => p.StartsWith("Maj.") || p.StartsWith("Min."));
+
+			// --- Group Legendary Wards and Attributes together ---
+			var legWards = parts.Where(p => p.StartsWith("Legs.") && p.Contains("Ward")).ToList();
+			var legAttrs = parts.Where(p => p.StartsWith("Legs.") && 
+				new[] { "Str.", "Foc.", "Will.", "Endur.", "Coord.", "Quick." }.Any(a => p.Contains(a))).ToList();
+
+			string wardGroup = "", attrGroup = "";
+
+			if (legWards.Count > 1)
+			{
+				var names = legWards
+					.Select(w => Regex.Replace(w, @".*?([A-Za-z]+) Ward.*", "$1"))
+					.Distinct()
+					.ToList();
+				wardGroup = $"Legs. {string.Join(" + ", names)} Wards";
+				parts.RemoveAll(p => legWards.Contains(p));
+			}
+			else if (legWards.Count == 1)
+			{
+				wardGroup = legWards[0];
+			}
+
+			if (legAttrs.Count > 1)
+			{
+				var names = new[] { "Str.", "Foc.", "Will.", "Endur.", "Coord.", "Quick." }
+					.Where(a => legAttrs.Any(p => p.Contains(a)))
+					.Select(a => a.Replace(".", ""))
+					.ToList();
+				attrGroup = $"Legs. {string.Join(" + ", names)}";
+				parts.RemoveAll(p => legAttrs.Contains(p));
+			}
+			else if (legAttrs.Count == 1)
+			{
+				attrGroup = legAttrs[0];
+			}
+
+			if (!string.IsNullOrEmpty(wardGroup) || !string.IsNullOrEmpty(attrGroup))
+			{
+				string combined = string.Join(", ", new[] { wardGroup, attrGroup }.Where(s => !string.IsNullOrEmpty(s)));
+				parts.Insert(2, combined);
+			}
+
+			// --- Ratings conversion ([V 3] → Rtgs: Vit 3) ---
+			result = string.Join(", ", parts);
+			result = Regex.Replace(result, @"\[(.*?)V (\d+)\]", "Rtgs: Vit $2");
+
+			// --- Insert vertical bars between major sections ---
+			string[] displayParts = result.Split(',').Select(s => s.Trim()).ToArray();
+			if (displayParts.Length > 3)
+			{
+				string header = string.Join(" | ", displayParts.Take(3));
+				string tail = string.Join(", ", displayParts.Skip(3));
+				result = $"{header} | {tail}";
+			}
+
+			// --- Cleanup spacing ---
+			result = result.Replace(" ,", ",").Replace("  ", " ").Trim();
+
+			return result;
 		}
 	}
 }
